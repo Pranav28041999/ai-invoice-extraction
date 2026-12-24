@@ -1,0 +1,69 @@
+{
+  "backend": "ollama",
+  "model": "llama3.2:3b",
+  "all_layouts": {
+    "invoices": 210,
+    "field_accuracy": {
+      "vendor_name": 0.9905,
+      "invoice_number": 0.9429,
+      "invoice_date": 0.9619,
+      "currency": 1.0,
+      "net_amount": 0.8095,
+      "vat_amount": 0.9952,
+      "total_amount": 0.9381
+    },
+    "mean_field_accuracy": 0.9483,
+    "all_fields_correct": 0.719,
+    "flagged_for_review": 0.2619,
+    "silent_errors": 4,
+    "auto_approved_and_correct": 0.719
+  },
+  "seen_layouts": {
+    "invoices": 150,
+    "field_accuracy": {
+      "vendor_name": 0.9867,
+      "invoice_number": 0.92,
+      "invoice_date": 1.0,
+      "currency": 1.0,
+      "net_amount": 0.8267,
+      "vat_amount": 1.0,
+      "total_amount": 0.9133
+    },
+    "mean_field_accuracy": 0.9495,
+    "all_fields_correct": 0.7467,
+    "flagged_for_review": 0.2467,
+    "silent_errors": 1,
+    "auto_approved_and_correct": 0.7467
+  },
+  "held_out_layouts": {
+    "invoices": 60,
+    "field_accuracy": {
+      "vendor_name": 1.0,
+      "invoice_number": 1.0,
+      "invoice_date": 0.8667,
+      "currency": 1.0,
+      "net_amount": 0.7667,
+      "vat_amount": 0.9833,
+      "total_amount": 1.0
+    },
+    "mean_field_accuracy": 0.9452,
+    "all_fields_correct": 0.65,
+    "flagged_for_review": 0.3,
+    "silent_errors": 3,
+    "auto_approved_and_correct": 0.65
+  },
+  "per_layout_all_fields_correct": {
+    "de_classic": 0.9667,
+    "de_compact": 0.7667,
+    "de_small_business": 0.4333,
+    "en_modern": 0.6,
+    "en_us": 0.9667,
+    "holdout_de_trade": 0.3333,
+    "holdout_uk": 0.9667
+  },
+  "failed_calls": 0,
+  "seconds_per_invoice_mean": 2.36,
+  "assumed_manual_minutes_per_invoice": 3.0,
+  "manual_hours": 10.5,
+  "automated_hours": 0.14
+}
