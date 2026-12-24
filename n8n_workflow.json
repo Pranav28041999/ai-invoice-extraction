@@ -1,0 +1,158 @@
+{
+  "name": "AI Invoice Extraction",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "invoice",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "ff53d3b1-a5e8-4e6a-8998-d728f3ecd35d",
+      "name": "Invoice upload",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "ce9b8b84-bd60-4d1e-bcb4-0096dfeabc00"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Take the uploaded PDF (whatever the form field was called) and name it \"data\".\nconst item = $input.first();\nconst keys = Object.keys(item.binary || {});\nif (!keys.length) {\n  throw new Error('No file received. Send the PDF as multipart/form-data, e.g. curl -F \"file=@invoice.pdf\" ...');\n}\nreturn [{ json: { file_name: item.binary[keys[0]].fileName || keys[0] }, binary: { data: item.binary[keys[0]] } }];\n"
+      },
+      "id": "7c6f9172-574a-4bcc-9749-6658994bbd79",
+      "name": "Pick uploaded file",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "data",
+        "options": {}
+      },
+      "id": "271a3726-def4-4317-a93d-73cd78a0ab26",
+      "name": "Read PDF text",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:11434/api/chat",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'llama3.2:3b', stream: false, format: 'json', options: { temperature: 0 }, messages: [ { role: 'system', content: \"You extract data from invoices received by our companies. The invoice text may be German or English.\\nOur companies are: Acme Analytics GmbH, Spreeblick Media GmbH, Havel Health Tech GmbH. They are always the CUSTOMER, never the vendor.\\nReturn only a JSON object with exactly these keys:\\n- \\\"vendor_name\\\": the company or person who ISSUED the invoice (the seller). Never one of our companies, and never the\\n  name after \\\"Bill to\\\", \\\"Sold to\\\", \\\"Customer\\\" or \\\"An:\\\". The vendor is often in the letterhead or the footer.\\n- \\\"invoice_number\\\": only the invoice's own number itself (e.g. RE-2026-0412), without words like \\\"Rechnung\\\" or a city,\\n  and not an order, customer, PO, account or tax number\\n- \\\"invoice_date\\\": the date the invoice was issued, as YYYY-MM-DD; not the due date, delivery date or order date\\n- \\\"currency\\\": ISO code, e.g. EUR, USD or GBP (\\u20ac = EUR, $ = USD, \\u00a3 = GBP)\\n- \\\"net_amount\\\": total before tax\\n- \\\"vat_amount\\\": the tax amount (VAT, MwSt., USt, sales tax); 0 if no tax is charged\\n- \\\"total_amount\\\": the final amount payable, including tax\\nWrite amounts as plain numbers with a dot as the decimal separator and no thousands separator, e.g. 1234.56.\\nGerman terms: Rechnungsnummer / Rechnung Nr. = invoice number; Rechnungsdatum / Datum = invoice date;\\nNettobetrag / Summe netto = net amount; MwSt. / USt = VAT; Gesamtbetrag / Rechnungsbetrag / Gesamt = total.\\nGerman numbers use a comma for decimals: 1.234,56 means 1234.56.\\nIf no tax is charged (e.g. \\\"\\u00a7 19 UStG\\\", reverse charge, 0%), vat_amount is 0.\\nCopy numbers digit by digit from the text. If a value is not on the invoice, use null. Do not guess.\" }, { role: 'user', content: 'Invoice text:\\n\\n' + $json.text } ] }) }}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "id": "3ce5d2d6-9657-42a1-b1d2-aa4074dba041",
+      "name": "Extract fields with LLM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normalise the LLM's answer and run the same checks as extract.py.\nconst OWN_COMPANIES = [\"Acme Analytics GmbH\", \"Spreeblick Media GmbH\", \"Havel Health Tech GmbH\"];  // our own companies: the invoices are addressed to them\nconst FIELDS = ['vendor_name', 'invoice_number', 'invoice_date', 'currency', 'net_amount', 'vat_amount', 'total_amount'];\nconst MONTHS = {jan:1,feb:2,mar:3,'mär':3,apr:4,may:5,mai:5,jun:6,jul:7,aug:8,sep:9,oct:10,okt:10,nov:11,dec:12,dez:12};\n\nfunction amount(v) {\n  if (v === null || v === undefined || v === '') return null;\n  if (typeof v === 'number') return Math.round(v * 100) / 100;\n  let s = String(v).replace(/[^\\d,.\\-]/g, '');\n  if (!/\\d/.test(s)) return null;\n  if (s.includes(',') && s.includes('.')) {\n    s = s.lastIndexOf(',') > s.lastIndexOf('.') ? s.replace(/\\./g, '').replace(',', '.') : s.replace(/,/g, '');\n  } else if (s.includes(',')) {\n    s = /,\\d{1,2}$/.test(s) ? s.replace(',', '.') : s.replace(/,/g, '');\n  } else if ((s.match(/\\./g) || []).length > 1 || /\\.\\d{3}$/.test(s)) {\n    s = s.replace(/\\./g, '');\n  }\n  const n = parseFloat(s);\n  return isNaN(n) ? null : Math.round(n * 100) / 100;\n}\nfunction iso(y, m, d) {\n  const dt = new Date(Date.UTC(y, m - 1, d));\n  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;\n  return dt.toISOString().slice(0, 10);\n}\nfunction toDate(v) {\n  if (!v) return null;\n  const s = String(v).trim();\n  let m;\n  if ((m = s.match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/))) return iso(+m[1], +m[2], +m[3]);\n  if ((m = s.match(/^(\\d{1,2})[./](\\d{1,2})[./](\\d{2,4})$/))) return iso(m[3].length === 2 ? 2000 + +m[3] : +m[3], +m[2], +m[1]);\n  if ((m = s.match(/(\\d{1,2})\\.?\\s+([A-Za-zäÄ]{3,})\\.?\\s+(\\d{4})/)) && MONTHS[m[2].slice(0, 3).toLowerCase()])\n    return iso(+m[3], MONTHS[m[2].slice(0, 3).toLowerCase()], +m[1]);\n  if ((m = s.match(/([A-Za-z]{3,})\\.?\\s+(\\d{1,2}),?\\s+(\\d{4})/)) && MONTHS[m[1].slice(0, 3).toLowerCase()])\n    return iso(+m[3], MONTHS[m[1].slice(0, 3).toLowerCase()], +m[2]);\n  return null;\n}\n\nlet raw;\ntry {\n  raw = JSON.parse($json.message.content);\n} catch (e) {\n  raw = {};\n}\nconst text = $('Read PDF text').first().json.text || '';\nconst squash = s => String(s).toLowerCase().replace(/[^\\p{L}\\p{N}_]/gu, '');\nlet num = String(raw.invoice_number || '').trim().replace(/^#\\s*/, '');\nif (num.includes(' ')) num = num.split(/\\s+/).find(p => /\\d/.test(p)) || num;  // \"Rechnung 2025-008\" -> \"2025-008\"\nconst cur = String(raw.currency || '').trim().toUpperCase();\nconst d = {\n  vendor_name: String(raw.vendor_name || '').trim() || null,\n  invoice_number: num || null,\n  invoice_date: toDate(raw.invoice_date),\n  currency: ({'€': 'EUR', '$': 'USD', '£': 'GBP', 'EURO': 'EUR'})[cur] || cur || null,\n  net_amount: amount(raw.net_amount),\n  vat_amount: amount(raw.vat_amount),\n  total_amount: amount(raw.total_amount),\n};\n\nif (d.vat_amount === null && d.net_amount !== null && d.net_amount === d.total_amount) d.vat_amount = 0;  // no tax charged\n\nconst issues = FIELDS.filter(k => d[k] === null).map(k => `missing ${k}`);\nconst { net_amount: net, vat_amount: vat, total_amount: total } = d;\nif (net !== null && vat !== null && total !== null && Math.abs(net + vat - total) > 0.02)\n  issues.push(`net + VAT (${(net + vat).toFixed(2)}) does not equal total (${total.toFixed(2)})`);\nif (net && vat && !(vat / net >= 0 && vat / net <= 0.25)) issues.push(`unusual VAT rate (${Math.round(vat / net * 100)}%)`);\nif (d.invoice_date) {\n  const y = +d.invoice_date.slice(0, 4);\n  if (y < 2000 || y > new Date().getFullYear() + 1) issues.push('invoice date looks wrong');\n}\nif (d.vendor_name && OWN_COMPANIES.map(squash).includes(squash(d.vendor_name)))\n  issues.push('vendor is one of our own companies (probably the customer)');\n// Grounding: everything extracted must actually appear in the document.\nconst found = (text.match(/\\d[\\d.,]*\\d|\\d/g) || []).map(amount).filter(a => a !== null);\nfor (const k of ['net_amount', 'vat_amount', 'total_amount']) {\n  if (d[k] && !found.some(a => Math.abs(a - d[k]) <= 0.011)) issues.push(`${k} ${d[k]} does not appear in the document`);\n}\nconst flat = squash(text);\nfor (const k of ['invoice_number', 'vendor_name']) {\n  if (d[k] && !flat.includes(squash(d[k]))) issues.push(`${k} '${d[k]}' does not appear in the document`);\n}\nif (d.currency && !['EUR', 'USD', 'GBP', 'CHF'].includes(d.currency)) issues.push(`unknown currency ${d.currency}`);\n\nreturn [{ json: {\n  file_name: $('Pick uploaded file').first().json.file_name,\n  ...d,\n  issues,\n  needs_review: issues.length > 0,\n  status: issues.length ? 'needs review' : 'ready to book',\n} }];\n"
+      },
+      "id": "af52a671-12a3-4dac-9ede-10e0883aced6",
+      "name": "Normalise and check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {}
+      },
+      "id": "4304ccc4-f297-4545-8ddd-a97082ca3d3c",
+      "name": "Return result",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Invoice upload": {
+      "main": [
+        [
+          {
+            "node": "Pick uploaded file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick uploaded file": {
+      "main": [
+        [
+          {
+            "node": "Read PDF text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read PDF text": {
+      "main": [
+        [
+          {
+            "node": "Extract fields with LLM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract fields with LLM": {
+      "main": [
+        [
+          {
+            "node": "Normalise and check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise and check": {
+      "main": [
+        [
+          {
+            "node": "Return result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
